@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Wordle (5글자 · 6번 기회)</title>
+  <style>
+    /* =========================
+       기본 레이아웃 / 테마
+       ========================= */
+    :root{
+      --bg:#121213;
+      --panel:#1a1a1b;
+      --text:#e6e6e6;
+      --muted:#7a7a7a;
+      --border:#3a3a3c;
+
+      /* Wordle 색상 느낌 */
+      --green:#538d4e;   /* 위치도 맞음 */
+      --yellow:#b59f3b;  /* 글자는 있음(위치 틀림) */
+      --gray:#3a3a3c;    /* 글자 없음 */
+      --key:#818384;     /* 키보드 기본 */
+      --keyText:#111;
+    }
+
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      background:var(--bg);
+      color:var(--text);
+      min-height:100vh;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+    }
+
+    header{
+      width:min(720px, 94vw);
+      padding:16px 8px 10px;
+      border-bottom:1px solid var(--border);
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:10px;
+    }
+    header h1{
+      margin:0;
+      font-size:18px;
+      letter-spacing:0.08em;
+      text-transform:uppercase;
+    }
+    .btn{
+      background:transparent;
+      color:var(--text);
+      border:1px solid var(--border);
+      border-radius:10px;
+      padding:8px 10px;
+      cursor:pointer;
+      font-size:13px;
+    }
+    .btn:hover{ border-color:#666; }
+
+    main{
+      width:min(720px, 94vw);
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      padding:18px 0 24px;
+      gap:14px;
+    }
+
+    /* =========================
+       상태 메시지(토스트)
+       ========================= */
+    #toast{
+      min-height:24px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      color:var(--text);
+      font-size:14px;
+      opacity:0;
+      transform:translateY(-6px);
+      transition:opacity .15s ease, transform .15s ease;
+      padding:6px 10px;
+      border-radius:10px;
+      background:rgba(255,255,255,.08);
+      border:1px solid rgba(255,255,255,.08);
+    }
+    #toast.show{
+      opacity:1;
+      transform:translateY(0);
+    }
+
+    /* =========================
+       보드(6x5 타일)
+       ========================= */
+    #board{
+      display:grid;
+      grid-template-rows: repeat(6, 1fr);
+      gap:8px;
+      user-select:none;
+    }
+    .row{
+      display:grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap:8px;
+    }
+    .tile{
+      width:56px;
+      height:56px;
+      border:2px solid var(--border);
+      background:transparent;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      font-size:28px;
+      font-weight:800;
+      text-transform:uppercase;
+      border-radius:10px;
+      transition: transform .06s ease, background .2s ease, border-color .2s ease;
+    }
+    .tile.filled{
+      border-color:#565758;
+    }
+    .tile.pop{
+      transform:scale(1.04);
+    }
+
+    /* 결과 색상 */
+    .tile.correct{ background:var(--green); border-color:var(--green); }
+    .tile.present{ background:var(--yellow); border-color:var(--yellow); }
+    .tile.absent{  background:var(--gray);  border-color:var(--gray);  }
+
+    /* 제출 애니메이션(간단 플립 느낌) */
+    .tile.reveal{
+      animation: reveal .45s ease forwards;
+    }
+    @keyframes reveal{
+      0%{ transform: rotateX(0deg); }
+      49%{ transform: rotateX(90deg); }
+      50%{ transform: rotateX(90deg); }
+      100%{ transform: rotateX(0deg); }
+    }
+
+    /* =========================
+       화면 키보드
+       ========================= */
+    #keyboard{
+      width:min(680px, 94vw);
+      display:flex;
+      flex-direction:column;
+      gap:8px;
+      margin-top:8px;
+    }
+    .krow{
+      display:flex;
+      gap:6px;
+      justify-content:center;
+    }
+    .key{
+      border:none;
+      cursor:pointer;
+      background:var(--key);
+      color:var(--keyText);
+      font-weight:700;
+      border-radius:10px;
+      padding:12px 10px;
+      min-width:34px;
+      text-transform:uppercase;
+      user-select:none;
+      transition: filter .1s ease, transform .05s ease, background .2s ease;
+    }
+    .key:active{ transform: translateY(1px); }
+    .key:hover{ filter:brightness(1.05); }
+
+    .key.wide{ min-width:72px; font-size:12px; }
+
+    /* 키보드 결과 색상 (한 번 더 강한 상태로만 업그레이드) */
+    .key.correct{ background:var(--green); color:#fff; }
+    .key.present{ background:var(--yellow); color:#fff; }
+    .key.absent{  background:var(--gray);  color:#fff; }
+
+    /* =========================
+       반응형(모바일)
+       ========================= */
+    @media (max-width:420px){
+      .tile{ width:46px; height:46px; font-size:24px; border-radius:9px; }
+      .key{ padding:11px 8px; border-radius:9px; }
+      .key.wide{ min-width:64px; }
+    }
+
+    /* 모달 */
+    dialog{
+      border:none;
+      border-radius:16px;
+      padding:0;
+      width:min(520px, 92vw);
+      background:var(--panel);
+      color:var(--text);
+    }
+    dialog::backdrop{ background:rgba(0,0,0,.55); }
+    .modal{
+      padding:16px 16px 14px;
+    }
+    .modal h2{
+      margin:4px 0 10px;
+      font-size:16px;
+    }
+    .modal p, .modal li{
+      font-size:14px;
+      color:#ddd;
+      line-height:1.5;
+    }
+    .modal .actions{
+      display:flex;
+      justify-content:flex-end;
+      gap:8px;
+      padding:0 16px 14px;
+    }
+    .badge{
+      display:inline-flex;
+      align-items:center;
+      gap:6px;
+      font-size:12px;
+      padding:6px 10px;
+      border:1px solid var(--border);
+      border-radius:999px;
+      color:#ddd;
+      background:rgba(255,255,255,.04);
+    }
+    .mono{ font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>WORDLE</h1>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span class="badge">5글자 · 6번 기회</span>
+      <button class="btn" id="helpBtn">도움말</button>
+      <button class="btn" id="newBtn">새 게임</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="toast" aria-live="polite"></div>
+
+    <!-- 보드 (JS로 6행 x 5열 생성) -->
+    <div id="board" aria-label="wordle board"></div>
+
+    <!-- 화면 키보드 (JS로 생성) -->
+    <div id="keyboard" aria-label="keyboard"></div>
+  </main>
+
+  <!-- 도움말 모달 -->
+  <dialog id="helpDialog">
+    <div class="modal">
+      <h2>규칙</h2>
+      <ul>
+        <li>정답은 <b>5글자</b> 단어입니다.</li>
+        <li>총 <b>6번</b>의 시도 안에 맞히면 승리!</li>
+        <li>각 글자 색상:
+          <span style="display:inline-block; padding:2px 8px; border-radius:8px; background:var(--green); color:#fff;">초록</span>
+          = 글자 &amp; 위치 모두 맞음,
+          <span style="display:inline-block; padding:2px 8px; border-radius:8px; background:var(--yellow); color:#fff;">노랑</span>
+          = 글자는 있으나 위치 틀림,
+          <span style="display:inline-block; padding:2px 8px; border-radius:8px; background:var(--gray); color:#fff;">회색</span>
+          = 글자 없음
+        </li>
+      </ul>
+      <p style="margin-top:10px;">
+        키보드 입력: <span class="mono">A-Z</span>, 삭제: <span class="mono">Backspace</span>, 제출: <span class="mono">Enter</span>
+      </p>
+    </div>
+    <div class="actions">
+      <button class="btn" id="closeHelp">닫기</button>
+    </div>
+  </dialog>
+
+  <script>
+    /* ============================================================
+       WORDLE 클론 (5글자 / 6번)
+       - 입력: 물리 키보드 + 화면 키보드
+       - 판정: correct(초록), present(노랑), absent(회색)
+       - 중복 글자 처리: Wordle 방식(정답의 남은 글자 수를 카운트)
+       ============================================================ */
+
+    // --- 간단 단어 리스트 (원하면 더 추가 가능) ---
+    // 정답은 이 목록 중 랜덤 선택
+    const WORD_LIST = [
+      "apple","grape","plane","stone","snake","candy","brave","crane","spice","shark",
+      "tiger","zebra","lemon","peach","bread","chair","table","sugar","smile","laugh",
+      "ocean","river","earth","flame","storm","cloud","dream","sound","light","night"
+    ];
+
+    const ROWS = 6;
+    const COLS = 5;
+
+    // 게임 상태
+    let answer = "";
+    let row = 0;           // 현재 시도(0~5)
+    let col = 0;           // 현재 입력 위치(0~4)
+    let grid = [];         // 2D 문자 배열
+    let gameOver = false;
+
+    // DOM
+    const boardEl = document.getElementById("board");
+    const keyboardEl = document.getElementById("keyboard");
+    const toastEl = document.getElementById("toast");
+
+    const helpDialog = document.getElementById("helpDialog");
+    document.getElementById("helpBtn").addEventListener("click", () => helpDialog.showModal());
+    document.getElementById("closeHelp").addEventListener("click", () => helpDialog.close());
+    document.getElementById("newBtn").addEventListener("click", newGame);
+
+    // 키보드 레이아웃
+    const KEY_ROWS = [
+      ["q","w","e","r","t","y","u","i","o","p"],
+      ["a","s","d","f","g","h","j","k","l"],
+      ["enter","z","x","c","v","b","n","m","back"]
+    ];
+
+    // 키 상태(정답 판정 색상을 키보드에도 반영)
+    // 값 우선순위: correct > present > absent
+    const keyRank = { "": 0, "absent": 1, "present": 2, "correct": 3 };
+    const keyState = {}; // {letter: "absent"|"present"|"correct"}
+
+    // ----------------------------
+    // 초기화: 보드/키보드 생성
+    // ----------------------------
+    function buildBoard(){
+      boardEl.innerHTML = "";
+      boardEl.style.gridTemplateRows = `repeat(${ROWS}, 1fr)`;
+
+      for(let r=0; r<ROWS; r++){
+        const rowEl = document.createElement("div");
+        rowEl.className = "row";
+        for(let c=0; c<COLS; c++){
+          const tile = document.createElement("div");
+          tile.className = "tile";
+          tile.setAttribute("data-r", r);
+          tile.setAttribute("data-c", c);
+          rowEl.appendChild(tile);
+        }
+        boardEl.appendChild(rowEl);
+      }
+    }
+
+    function buildKeyboard(){
+      keyboardEl.innerHTML = "";
+      for(const r of KEY_ROWS){
+        const krow = document.createElement("div");
+        krow.className = "krow";
+        for(const key of r){
+          const btn = document.createElement("button");
+          btn.className = "key";
+          btn.type = "button";
+          btn.setAttribute("data-key", key);
+
+          if(key === "enter"){
+            btn.classList.add("wide");
+            btn.textContent = "Enter";
+          }else if(key === "back"){
+            btn.classList.add("wide");
+            btn.textContent = "⌫";
+          }else{
+            btn.textContent = key;
+          }
+
+          btn.addEventListener("click", () => handleKey(key));
+          krow.appendChild(btn);
+        }
+        keyboardEl.appendChild(krow);
+      }
+    }
+
+    // ----------------------------
+    // 토스트(상단 메시지)
+    // ----------------------------
+    let toastTimer = null;
+    function toast(msg){
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1200);
+    }
+
+    // ----------------------------
+    // 게임 시작/리셋
+    // ----------------------------
+    function pickAnswer(){
+      // 랜덤 선택
+      return WORD_LIST[Math.floor(Math.random() * WORD_LIST.length)];
+    }
+
+    function newGame(){
+      answer = pickAnswer();
+      row = 0;
+      col = 0;
+      gameOver = false;
+
+      // 2D 그리드 초기화
+      grid = Array.from({length: ROWS}, () => Array.from({length: COLS}, () => ""));
+
+      // 키 상태 초기화
+      for(const k in keyState) delete keyState[k];
+
+      // UI 초기화
+      buildBoard();
+      buildKeyboard();
+      renderAll();
+      toast("새 게임 시작!");
+      // 콘솔에 정답 노출(개발용). 실제 서비스라면 제거!
+      // console.log("ANSWER:", answer);
+    }
+
+    // ----------------------------
+    // 렌더링
+    // ----------------------------
+    function tileAt(r,c){
+      return boardEl.querySelector(`.tile[data-r="${r}"][data-c="${c}"]`);
+    }
+
+    function renderAll(){
+      // 타일 글자 반영
+      for(let r=0; r<ROWS; r++){
+        for(let c=0; c<COLS; c++){
+          const t = tileAt(r,c);
+          const ch = grid[r][c];
+          t.textContent = ch;
+          t.classList.toggle("filled", ch !== "");
+        }
+      }
+
+      // 키보드 색상 반영
+      for(const btn of keyboardEl.querySelectorAll(".key")){
+        const k = btn.getAttribute("data-key");
+        if(k.length === 1){
+          btn.classList.remove("correct","present","absent");
+          const s = keyState[k] || "";
+          if(s) btn.classList.add(s);
+        }
+      }
+    }
+
+    // ----------------------------
+    // 입력 처리
+    // ----------------------------
+    function handleKey(key){
+      if(gameOver) return;
+
+      if(key === "enter"){
+        submitGuess();
+        return;
+      }
+      if(key === "back"){
+        backspace();
+        return;
+      }
+
+      // 단일 알파벳만 처리
+      if(/^[a-z]$/.test(key)){
+        typeLetter(key);
+      }
+    }
+
+    function typeLetter(letter){
+      if(col >= COLS) return;
+
+      grid[row][col] = letter.toUpperCase();
+      const tile = tileAt(row,col);
+      tile.classList.add("pop");
+      setTimeout(() => tile.classList.remove("pop"), 60);
+
+      col++;
+      renderAll();
+    }
+
+    function backspace(){
+      if(col <= 0) return;
+      col--;
+      grid[row][col] = "";
+      renderAll();
+    }
+
+    function currentGuess(){
+      return grid[row].join("");
+    }
+
+    function submitGuess(){
+      if(col < COLS){
+        toast("5글자를 모두 입력하세요.");
+        return;
+      }
+
+      const guess = currentGuess().toLowerCase();
+
+      // (선택) 유효성 검사: 목록에 없는 단어면 거부
+      // 실제 Wordle처럼 사전 검증하려면 더 큰 wordlist가 필요합니다.
+      if(!WORD_LIST.includes(guess)){
+        toast("목록에 없는 단어예요.");
+        return;
+      }
+
+      // 판정(중복 글자 Wordle 방식)
+      const result = scoreGuess(guess, answer);
+
+      // UI: 타일에 애니메이션 + 색상 적용
+      revealRow(result);
+
+      // 키보드 색상 업그레이드(더 강한 상태로만 변경)
+      updateKeyboardFromResult(guess, result);
+
+      // 승패 체크
+      if(guess === answer){
+        gameOver = true;
+        setTimeout(() => toast("정답! 🎉"), 600);
+        return;
+      }
+
+      row++;
+      col = 0;
+
+      if(row >= ROWS){
+        gameOver = true;
+        setTimeout(() => toast(`실패! 정답은 ${answer.toUpperCase()}`), 600);
+      }
+    }
+
+    // ----------------------------
+    // Wordle 방식 점수 계산 (중복 글자 처리 핵심)
+    // ----------------------------
+    function scoreGuess(guess, answer){
+      // result: ["correct"|"present"|"absent"] 길이 5
+      const res = Array(COLS).fill("absent");
+
+      // 1) 정답 글자 수 카운트(우선 correct를 제외하고 남은 것만 present에 사용)
+      const counts = {};
+      for(let i=0; i<COLS; i++){
+        const a = answer[i];
+        counts[a] = (counts[a] || 0) + 1;
+      }
+
+      // 2) 먼저 correct 처리
+      for(let i=0; i<COLS; i++){
+        if(guess[i] === answer[i]){
+          res[i] = "correct";
+          counts[guess[i]]--;
+        }
+      }
+
+      // 3) 그 다음 present 처리(남은 카운트가 있을 때만)
+      for(let i=0; i<COLS; i++){
+        if(res[i] !== "absent") continue;
+        const g = guess[i];
+        if(counts[g] > 0){
+          res[i] = "present";
+          counts[g]--;
+        }
+      }
+
+      return res;
+    }
+
+    // ----------------------------
+    // 타일 공개 애니메이션
+    // ----------------------------
+    function revealRow(result){
+      for(let i=0; i<COLS; i++){
+        const tile = tileAt(row, i);
+        // 순차 딜레이로 플립 느낌
+        setTimeout(() => {
+          tile.classList.add("reveal");
+          // 색상은 애니메이션 중간에 바뀌는 느낌을 위해 약간 딜레이
+          setTimeout(() => {
+            tile.classList.add(result[i]);
+          }, 180);
+        }, i * 110);
+      }
+      // 애니메이션 클래스 정리(다음 입력에 영향 없게)
+      setTimeout(() => {
+        for(let i=0; i<COLS; i++){
+          const tile = tileAt(row, i);
+          tile.classList.remove("reveal");
+        }
+      }, 110 * COLS + 520);
+
+      renderAll();
+    }
+
+    // ----------------------------
+    // 키보드 색상 업데이트(우선순위 반영)
+    // ----------------------------
+    function updateKeyboardFromResult(guess, result){
+      for(let i=0; i<COLS; i++){
+        const letter = guess[i]; // 소문자
+        const state = result[i]; // correct/present/absent
+        const current = keyState[letter] || "";
+        if(keyRank[state] > keyRank[current]){
+          keyState[letter] = state;
+        }
+      }
+      renderAll();
+    }
+
+    // ----------------------------
+    // 물리 키보드 이벤트
+    // ----------------------------
+    window.addEventListener("keydown", (e) => {
+      if(helpDialog.open) return; // 모달 열려있을 때 입력 방지
+      const k = e.key.toLowerCase();
+
+      if(k === "enter"){ handleKey("enter"); return; }
+      if(k === "backspace"){ handleKey("back"); return; }
+
+      // 영어 알파벳만
+      if(k.length === 1 && k >= "a" && k <= "z"){
+        handleKey(k);
+      }
+    });
+
+    // 시작
+    buildBoard();
+    buildKeyboard();
+    newGame();
+  </script>
+</body>
+</html>
